@@ -1,0 +1,33 @@
+name: Compilar PS2 Search
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: ps2dev/ps2dev:latest
+
+    steps:
+      - name: Instalar ferramentas
+        run: apk add --no-cache build-base gmp mpfr4 mpc1 unzip
+
+      - name: Baixar o código
+        uses: actions/checkout@v7
+
+      - name: Compilar o ELF
+        run: |
+          # Se só o ZIP foi enviado ao repositório, extrai antes
+          if [ -f PS2_Search.zip ]; then unzip -o PS2_Search.zip; fi
+          SRC=$(find . -name main.c | head -n 1)
+          test -n "$SRC" || { echo "main.c não encontrado"; exit 1; }
+          cd "$(dirname "$SRC")"
+          make PS2SEARCH.ELF
+
+      - name: Enviar o ELF
+        uses: actions/upload-artifact@v7
+        with:
+          name: PS2SEARCH
+          path: "**/PS2SEARCH.ELF"
+          if-no-files-found: error
