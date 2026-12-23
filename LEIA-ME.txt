@@ -1,5 +1,0 @@
-MEU SUPERMERCADO (PS2)
-Compilar (com Docker aberto): compilar.bat no Windows, sh compilar.sh no Linux/Mac.
-Controles: analogico esquerdo anda, direito olha, O compra, X guarda/atende,
-quadrado limpa, START comeca/pausa.
-SELECT: precos x rival, ampliar, veiculos, entregador, encomendas, salvar/carregar.
