@@ -12,6 +12,25 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Achar o projeto
+        run: |
+          achar() { find . -path '*/cps2recomp/tools/gamecfg.py' -print -quit; }
+          F=$(achar)
+          if [ -z "$F" ]; then
+            find . -name '*.zip' -not -path './.git/*' | while read -r z; do
+              if unzip -l "$z" | grep -q 'cps2recomp/tools/gamecfg.py'; then
+                unzip -q -o "$z" -d _projeto
+              fi
+            done
+            F=$(achar)
+          fi
+          if [ -z "$F" ]; then
+            echo "::error::Código do projeto não encontrado (falta a pasta cps2recomp). Arquivos no repositório:"
+            find . -maxdepth 3 -not -path './.git*'
+            exit 1
+          fi
+          echo "ROOT=$(cd "${F%/cps2recomp/tools/gamecfg.py}" && pwd)" >> "$GITHUB_ENV"
+
       - name: Dependências
         run: |
           sudo apt-get update
@@ -36,12 +55,13 @@ jobs:
 
       - name: Compilar o ELF
         run: |
+          cd "$ROOT"
           mkdir -p work/ddtod/gen
           python3 cps2recomp/tools/gamecfg.py --header work/ddtod/gen/game_info.h ddtod
           cmake -S cps2recomp -B build/ps2 -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$PS2SDK/ps2dev.cmake" -DCMAKE_BUILD_TYPE=Release \
             -DCPS2RECOMP_PS2=ON -DGAME=ddtod \
-            -DGAME_DIR="$GITHUB_WORKSPACE/games/ddtod" -DWORK_DIR="$GITHUB_WORKSPACE/work/ddtod" \
+            -DGAME_DIR="$ROOT/games/ddtod" -DWORK_DIR="$ROOT/work/ddtod" \
             -DSDL3_DIR="$GITHUB_WORKSPACE/../sdl3/lib/cmake/SDL3" \
             -DCMAKE_PREFIX_PATH="$PS2SDK/ports"
           cmake --build build/ps2 --target ddtod
@@ -49,5 +69,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: ddtod-ps2
-          path: build/ps2/ddtod.elf
+          path: ${{ env.ROOT }}/build/ps2/ddtod.elf
           if-no-files-found: error
