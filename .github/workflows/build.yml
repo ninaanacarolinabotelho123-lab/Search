@@ -1,0 +1,64 @@
+
+name: Build Hollow Knight PS2 Edition
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build-ps2:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Baixar projeto
+        uses: actions/checkout@v4
+
+      - name: Instalar dependências
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            git \
+            cmake \
+            make \
+            wget \
+            unzip
+
+      - name: Instalar PS2DEV
+        run: |
+          git clone https://github.com/ps2dev/ps2dev.git
+          cd ps2dev
+          ./build-all.sh
+          echo "$PWD/ee/bin" >> $GITHUB_PATH
+          echo "$PWD/iop/bin" >> $GITHUB_PATH
+          echo "$PWD/dvp/bin" >> $GITHUB_PATH
+          echo "$PWD/ee/bin" >> $GITHUB_ENV
+
+      - name: Compilar jogo
+        run: |
+          if [ ! -f Makefile ]; then
+            echo "Makefile não encontrado!"
+            exit 1
+          fi
+          make clean || true
+          make
+
+      - name: Verificar ELF
+        run: |
+          find . -type f -iname "*.elf" -print
+          test -n "$(find . -type f -iname '*.elf')"
+
+      - name: Gerar ZIP para PS2
+        run: |
+          mkdir -p release
+          find . -type f -iname "*.elf" \
+            -exec cp {} release/HOLLOWKNIGHT.ELF \;
+          cd release
+          zip HOLLOW_KNIGHT_PS2.zip HOLLOWKNIGHT.ELF
+
+      - name: Publicar arquivos
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hollow-Knight-PS2
+          path: release/HOLLOW_KNIGHT_PS2.zip
