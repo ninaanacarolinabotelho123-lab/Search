@@ -1,33 +1,25 @@
-name: Compilar PS2 Search
+name: Build PS2 ELF
 
 on:
   push:
+  pull_request:
   workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    container: ps2dev/ps2dev:latest
-
     steps:
-      - name: Instalar ferramentas
-        run: apk add --no-cache build-base gmp mpfr4 mpc1 unzip
+      - uses: actions/checkout@v5
 
-      - name: Baixar o código
-        uses: actions/checkout@v7
-
-      - name: Compilar o ELF
+      - name: Compilar
         run: |
-          # Se só o ZIP foi enviado ao repositório, extrai antes
-          if [ -f PS2_Search.zip ]; then unzip -o PS2_Search.zip; fi
-          SRC=$(find . -name main.c | head -n 1)
-          test -n "$SRC" || { echo "main.c não encontrado"; exit 1; }
-          cd "$(dirname "$SRC")"
-          make PS2SEARCH.ELF
+          # acha a pasta do Makefile (raiz ou mercado/)
+          DIR=$(dirname "$(find . -name Makefile -not -path './.git/*' | head -n 1)")
+          docker run --rm -v "$PWD":/src -w "/src/$DIR" ps2dev/ps2dev:latest \
+            sh -c "apk add --no-cache make gmp mpc1 mpfr4 && make clean all"
 
-      - name: Enviar o ELF
-        uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v6
         with:
-          name: PS2SEARCH
-          path: "**/PS2SEARCH.ELF"
+          name: mercado-elf
+          path: '**/mercado.elf'
           if-no-files-found: error
