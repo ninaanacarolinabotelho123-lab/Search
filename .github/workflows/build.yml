@@ -1,15 +1,13 @@
 
-name: Hollow Knight PS2 Build
+name: Hollow Knight PS2 - Build ELF
 
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
-      - master
+    branches: [main, master]
 
 jobs:
-  build:
+  build-ps2:
     runs-on: ubuntu-latest
 
     env:
@@ -23,46 +21,49 @@ jobs:
       - name: Instalar dependencias
         run: |
           sudo apt-get update
-          sudo apt-get install -y curl tar zip make
+          sudo apt-get install -y curl tar zip make gcc g++ build-essential
 
       - name: Instalar PS2DEV
+        shell: bash
         run: |
-          sudo mkdir -p /opt/ps2dev
-          curl -fL https://github.com/ps2dev/ps2dev/releases/download/latest/ps2dev-ubuntu-latest.tar.gz -o /tmp/ps2dev.tar.gz
-          sudo tar -xzf /tmp/ps2dev.tar.gz --strip-components=1 -C /opt/ps2dev
+          set -e
+          sudo mkdir -p "$PS2DEV"
+          curl -fL \
+            https://github.com/ps2dev/ps2dev/releases/download/latest/ps2dev-ubuntu-latest.tar.gz \
+            -o /tmp/ps2dev.tar.gz
+          sudo tar -xzf /tmp/ps2dev.tar.gz --strip-components=1 -C "$PS2DEV"
 
-      - name: Configurar compilador
-        run: |
-          echo "$PS2DEV/bin" >> $GITHUB_PATH
-          echo "$PS2DEV/ee/bin" >> $GITHUB_PATH
-          echo "$PS2SDK/bin" >> $GITHUB_PATH
+          echo "$PS2DEV/bin" >> "$GITHUB_PATH"
+          echo "$PS2DEV/ee/bin" >> "$GITHUB_PATH"
+          echo "$PS2DEV/iop/bin" >> "$GITHUB_PATH"
+          echo "$PS2DEV/dvp/bin" >> "$GITHUB_PATH"
+          echo "$PS2SDK/bin" >> "$GITHUB_PATH"
 
       - name: Verificar PS2SDK
+        shell: bash
         run: |
-          find "$PS2DEV" -name '*gcc' -type f
+          set -e
           command -v mips64r5900el-ps2-elf-gcc
+          test -f "$PS2SDK/samples/Makefile.pref"
+          test -f "$PS2SDK/samples/Makefile.eeglobal"
 
       - name: Compilar jogo
         run: |
-          test -f Makefile || {
-            echo "Makefile C/C++ para PS2 nao encontrado"
-            exit 1
-          }
+          make clean
           make
-
-      - name: Procurar ELF
-        run: |
-          mkdir -p release
-          find . -type f -iname '*.elf' -not -path './release/*' -exec cp {} release/HOLLOWKNIGHT.ELF \;
-          test -s release/HOLLOWKNIGHT.ELF
+          test -s HOLLOWKNIGHT.ELF
 
       - name: Criar ZIP
         run: |
+          mkdir -p release
+          cp HOLLOWKNIGHT.ELF release/
           cd release
           zip HOLLOW_KNIGHT_PS2.zip HOLLOWKNIGHT.ELF
 
       - name: Publicar arquivos
         uses: actions/upload-artifact@v4
         with:
-          name: Hollow-Knight-PS2
-          path: release/
+          name: Hollow-Knight-PS2-ELF
+          path: |
+            release/HOLLOWKNIGHT.ELF
+            release/HOLLOW_KNIGHT_PS2.zip
