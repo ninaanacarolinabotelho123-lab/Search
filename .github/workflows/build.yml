@@ -1,4 +1,4 @@
-name: PS2 - Build ELF
+name: Build ELF PS2
 
 on:
   workflow_dispatch:
@@ -9,30 +9,67 @@ jobs:
   build:
     runs-on: ubuntu-latest
     env:
-      PS2DEV: /opt/ps2dev
-      PS2SDK: /opt/ps2dev/ps2sdk
+      PS2DEV: /home/runner/ps2dev
+      PS2SDK: /home/runner/ps2dev/ps2sdk
+      GSKIT: /home/runner/ps2dev/gsKit
+
     steps:
-      - uses: actions/checkout@v4
+      - name: Baixar projeto
+        uses: actions/checkout@v4
+
+      - name: Instalar dependencias
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y make libgmp10 libmpfr6 libmpc3
 
       - name: Instalar PS2DEV
         run: |
-          sudo mkdir -p "$PS2DEV"
-          curl -fL https://github.com/ps2dev/ps2dev/releases/download/latest/ps2dev-ubuntu-latest.tar.gz -o /tmp/ps2dev.tar.gz
-          sudo tar -xzf /tmp/ps2dev.tar.gz --strip-components=1 -C "$PS2DEV"
+          curl -fL --retry 3 -o /tmp/ps2dev.tar.gz \
+            https://github.com/ps2dev/ps2dev/releases/download/latest/ps2dev-ubuntu-latest.tar.gz
+          tar -xzf /tmp/ps2dev.tar.gz -C "$HOME"
+          echo "$PS2DEV/bin" >> "$GITHUB_PATH"
+          echo "$PS2DEV/ee/bin" >> "$GITHUB_PATH"
+          echo "$PS2DEV/iop/bin" >> "$GITHUB_PATH"
+          echo "$PS2DEV/dvp/bin" >> "$GITHUB_PATH"
+          echo "$PS2SDK/bin" >> "$GITHUB_PATH"
 
       - name: Extrair ZIP e compilar ELF
         run: |
-          export PATH="$PS2DEV/bin:$PS2DEV/ee/bin:$PS2DEV/iop/bin:$PS2SDK/bin:$PATH"
-          ZIP=Jogo_PS2_corrigido.zip
-          test -f "$ZIP" || { echo "Envie o arquivo $ZIP para a raiz do repositorio"; exit 1; }
-          unzip -o "$ZIP" -d projeto
-          cd "$(dirname "$(find projeto -name Makefile | head -n 1)")"
-          make
-          cp JOGO.ELF "$GITHUB_WORKSPACE/"
+          mkdir -p projeto release
+          N=0
+          while IFS= read -r -d '' ZIP; do
+            N=$((N+1))
+            echo "Extraindo: $ZIP"
+            mkdir -p "projeto/$N"
+            unzip -q -o "$ZIP" -d "projeto/$N" || echo "::warning::Problema ao extrair $ZIP"
+          done < <(find . -iname '*.zip' -not -path './.git/*' -not -path './projeto/*' -print0)
+
+          OK=0
+          FALHA=0
+          while IFS= read -r -d '' MK; do
+            grep -q "EE_BIN" "$MK" || continue
+            DIR=$(dirname "$MK")
+            echo "Compilando: $DIR"
+            if make -C "$DIR" -f "$(basename "$MK")"; then
+              OK=$((OK+1))
+              find "$DIR" -iname '*.elf' -exec cp {} release/ \;
+            else
+              FALHA=$((FALHA+1))
+              echo "::error::Erro ao compilar $DIR (veja as linhas acima)"
+            fi
+          done < <(find . -iname 'Makefile' -not -path './.git/*' -print0)
+
+          if [ $OK -eq 0 ] && [ $FALHA -eq 0 ]; then
+            echo "::error::Nenhum Makefile de PS2 encontrado. Arquivos no repositorio:"
+            find . -type f -not -path './.git/*'
+            exit 1
+          fi
+          [ $FALHA -eq 0 ]
 
       - name: Publicar ELF
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Jogo-PS2-ELF
-          path: JOGO.ELF
-
+          name: PS2-ELF
+          path: release/
+          if-no-files-found: warn
