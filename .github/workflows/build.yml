@@ -1,4 +1,4 @@
-name: Build ELF PS2
+name: PS2 - Build ELF
 
 on:
   workflow_dispatch:
@@ -9,56 +9,30 @@ jobs:
   build:
     runs-on: ubuntu-latest
     env:
-      PS2DEV: /home/runner/ps2dev
-      PS2SDK: /home/runner/ps2dev/ps2sdk
-      GSKIT: /home/runner/ps2dev/gsKit
-
+      PS2DEV: /opt/ps2dev
+      PS2SDK: /opt/ps2dev/ps2sdk
     steps:
-      - name: Baixar projeto
-        uses: actions/checkout@v4
-
-      - name: Instalar dependencias
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y make libgmp10 libmpfr6 libmpc3
+      - uses: actions/checkout@v4
 
       - name: Instalar PS2DEV
         run: |
-          curl -fL --retry 3 -o /tmp/ps2dev.tar.gz \
-            https://github.com/ps2dev/ps2dev/releases/download/latest/ps2dev-ubuntu-latest.tar.gz
-          tar -xzf /tmp/ps2dev.tar.gz -C "$HOME"
-          echo "$PS2DEV/bin" >> "$GITHUB_PATH"
-          echo "$PS2DEV/ee/bin" >> "$GITHUB_PATH"
-          echo "$PS2DEV/iop/bin" >> "$GITHUB_PATH"
-          echo "$PS2DEV/dvp/bin" >> "$GITHUB_PATH"
-          echo "$PS2SDK/bin" >> "$GITHUB_PATH"
+          sudo mkdir -p "$PS2DEV"
+          curl -fL https://github.com/ps2dev/ps2dev/releases/download/latest/ps2dev-ubuntu-latest.tar.gz -o /tmp/ps2dev.tar.gz
+          sudo tar -xzf /tmp/ps2dev.tar.gz --strip-components=1 -C "$PS2DEV"
 
       - name: Extrair ZIP e compilar ELF
         run: |
-          shopt -s nullglob nocaseglob
-          ZIPS=(*.zip)
-          if [ ${#ZIPS[@]} -eq 0 ]; then
-            echo "Nenhum .zip encontrado na raiz do repositorio."
-            exit 1
-          fi
-          mkdir -p release
-          for ZIP in "${ZIPS[@]}"; do
-            NOME=$(basename "${ZIP%.*}")
-            mkdir -p "projeto/$NOME"
-            unzip -q -o "$ZIP" -d "projeto/$NOME"
-            MAKEFILE=$(find "projeto/$NOME" -name Makefile | head -n 1)
-            if [ -z "$MAKEFILE" ]; then
-              echo "Makefile nao encontrado em $ZIP"
-              exit 1
-            fi
-            DIR=$(dirname "$MAKEFILE")
-            make -C "$DIR"
-            find "$DIR" -iname '*.elf' -exec cp {} release/ \;
-          done
+          export PATH="$PS2DEV/bin:$PS2DEV/ee/bin:$PS2DEV/iop/bin:$PS2SDK/bin:$PATH"
+          ZIP=Jogo_PS2_corrigido.zip
+          test -f "$ZIP" || { echo "Envie o arquivo $ZIP para a raiz do repositorio"; exit 1; }
+          unzip -o "$ZIP" -d projeto
+          cd "$(dirname "$(find projeto -name Makefile | head -n 1)")"
+          make
+          cp JOGO.ELF "$GITHUB_WORKSPACE/"
 
       - name: Publicar ELF
         uses: actions/upload-artifact@v4
         with:
-          name: PS2-ELF
-          path: release/
-          if-no-files-found: error
+          name: Jogo-PS2-ELF
+          path: JOGO.ELF
+
