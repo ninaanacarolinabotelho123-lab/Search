@@ -1,25 +1,58 @@
+name: Build ELF PS2
 
-      - name: Compilar jogo
-        shell: bash
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      PS2DEV: /home/runner/ps2dev
+      PS2SDK: /home/runner/ps2dev/ps2sdk
+      GSKIT: /home/runner/ps2dev/gsKit
+
+    steps:
+      - name: Baixar projeto
+        uses: actions/checkout@v4
+
+      - name: Instalar dependencias
         run: |
-          set -e
+          sudo apt-get update
+          sudo apt-get install -y make libgmp10 libmpfr6 libmpc3
 
-          echo "Iniciando compilacao PS2..."
+      - name: Instalar PS2DEV
+        run: |
+          curl -fL --retry 3 -o /tmp/ps2dev.tar.gz \
+            https://github.com/ps2dev/ps2dev/releases/download/latest/ps2dev-ubuntu-latest.tar.gz
+          tar -xzf /tmp/ps2dev.tar.gz -C "$HOME"
+          echo "$PS2DEV/bin" >> "$GITHUB_PATH"
+          echo "$PS2DEV/ee/bin" >> "$GITHUB_PATH"
+          echo "$PS2DEV/iop/bin" >> "$GITHUB_PATH"
+          echo "$PS2DEV/dvp/bin" >> "$GITHUB_PATH"
+          echo "$PS2SDK/bin" >> "$GITHUB_PATH"
 
-          make
-
-          echo "Procurando executavel ELF..."
-
-          mkdir -p release
-
-          ELF=$(find . -type f -iname "*.elf" \
-            -not -path "./release/*" | head -n 1)
-
-          if [ -z "$ELF" ]; then
-            echo "ERRO: Nenhum ELF foi gerado!"
+      - name: Extrair ZIP e compilar ELF
+        run: |
+          ZIP=$(find . -maxdepth 1 -iname '*.zip' | head -n 1)
+          if [ -z "$ZIP" ]; then
+            echo "Nenhum .zip encontrado na raiz do repositorio."
             exit 1
           fi
+          unzip -q -o "$ZIP" -d projeto
+          MAKEFILE=$(find projeto -name Makefile -exec grep -l "HOLLOWKNIGHT.ELF" {} + | head -n 1)
+          if [ -z "$MAKEFILE" ]; then
+            echo "Makefile nao encontrado dentro do ZIP."
+            exit 1
+          fi
+          make -C "$(dirname "$MAKEFILE")"
+          mkdir -p release
+          cp "$(dirname "$MAKEFILE")/HOLLOWKNIGHT.ELF" release/
 
-          cp "$ELF" release/HOLLOWKNIGHT.ELF
-
-          echo "ELF gerado com sucesso!"
+      - name: Publicar ELF
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hollow-Knight-PS2-ELF
+          path: release/HOLLOWKNIGHT.ELF
+          if-no-files-found: error
