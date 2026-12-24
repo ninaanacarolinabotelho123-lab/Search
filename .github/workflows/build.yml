@@ -1,69 +1,25 @@
 
-name: Hollow Knight PS2 - Build ELF
-
-on:
-  workflow_dispatch:
-  push:
-    branches: [main, master]
-
-jobs:
-  build-ps2:
-    runs-on: ubuntu-latest
-
-    env:
-      PS2DEV: /opt/ps2dev
-      PS2SDK: /opt/ps2dev/ps2sdk
-
-    steps:
-      - name: Baixar projeto
-        uses: actions/checkout@v4
-
-      - name: Instalar dependencias
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y curl tar zip make gcc g++ build-essential
-
-      - name: Instalar PS2DEV
-        shell: bash
-        run: |
-          set -e
-          sudo mkdir -p "$PS2DEV"
-          curl -fL \
-            https://github.com/ps2dev/ps2dev/releases/download/latest/ps2dev-ubuntu-latest.tar.gz \
-            -o /tmp/ps2dev.tar.gz
-          sudo tar -xzf /tmp/ps2dev.tar.gz --strip-components=1 -C "$PS2DEV"
-
-          echo "$PS2DEV/bin" >> "$GITHUB_PATH"
-          echo "$PS2DEV/ee/bin" >> "$GITHUB_PATH"
-          echo "$PS2DEV/iop/bin" >> "$GITHUB_PATH"
-          echo "$PS2DEV/dvp/bin" >> "$GITHUB_PATH"
-          echo "$PS2SDK/bin" >> "$GITHUB_PATH"
-
-      - name: Verificar PS2SDK
-        shell: bash
-        run: |
-          set -e
-          command -v mips64r5900el-ps2-elf-gcc
-          test -f "$PS2SDK/samples/Makefile.pref"
-          test -f "$PS2SDK/samples/Makefile.eeglobal"
-
       - name: Compilar jogo
+        shell: bash
         run: |
-          make clean
+          set -e
+
+          echo "Iniciando compilacao PS2..."
+
           make
-          test -s HOLLOWKNIGHT.ELF
 
-      - name: Criar ZIP
-        run: |
+          echo "Procurando executavel ELF..."
+
           mkdir -p release
-          cp HOLLOWKNIGHT.ELF release/
-          cd release
-          zip HOLLOW_KNIGHT_PS2.zip HOLLOWKNIGHT.ELF
 
-      - name: Publicar arquivos
-        uses: actions/upload-artifact@v4
-        with:
-          name: Hollow-Knight-PS2-ELF
-          path: |
-            release/HOLLOWKNIGHT.ELF
-            release/HOLLOW_KNIGHT_PS2.zip
+          ELF=$(find . -type f -iname "*.elf" \
+            -not -path "./release/*" | head -n 1)
+
+          if [ -z "$ELF" ]; then
+            echo "ERRO: Nenhum ELF foi gerado!"
+            exit 1
+          fi
+
+          cp "$ELF" release/HOLLOWKNIGHT.ELF
+
+          echo "ELF gerado com sucesso!"
