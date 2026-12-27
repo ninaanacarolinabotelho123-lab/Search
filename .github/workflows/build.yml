@@ -1,28 +1,27 @@
-name: Compilar ELF PS2
+name: Build Fazendinha PS2 - Primeira Pessoa
 
 on:
-  push:
   workflow_dispatch:
+  push:
+    branches: [main]
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    container:
+      image: ps2dev/ps2dev:latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Extrair o zip
+      - name: Verify PS2SDK
         run: |
-          unzip -o mercado_ps2.zip -d extraido
-          # biblioteca errada: a do mouse e a libmouse
-          sed -i 's/-lcdvdouse/-lmouse/' extraido/mercado/Makefile
-
-      - name: Compilar
+          test -n "$PS2SDK"
+          test -f "$PS2SDK/samples/Makefile.eeglobal"
+      - name: Compile ELF
         run: |
-          docker run --rm -v "$PWD/extraido/mercado:/src" -w /src ps2dev/ps2dev:latest \
-            sh -c "apk add --no-cache make gmp mpc1 mpfr4 && make"
-
-      - uses: actions/upload-artifact@v4
+          make clean
+          make
+      - name: Publish ELF
+        uses: actions/upload-artifact@v4
         with:
-          name: mercado-elf
-          path: extraido/mercado/mercado.elf
-          if-no-files-found: error
+          name: Fazendinha-PS2-v06
+          path: fazendinha_ps2.elf
