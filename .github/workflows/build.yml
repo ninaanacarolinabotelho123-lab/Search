@@ -1,4 +1,4 @@
-name: Compilar Fazendinha PS2
+name: Compilador ELF para PS2
 
 on:
   workflow_dispatch:
@@ -15,47 +15,46 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Localizar ou extrair projeto
-        id: projeto
         shell: bash
         run: |
           set -euo pipefail
-          if [ ! -f Makefile ]; then
-            archive="$(find . -maxdepth 3 -type f -iname '*.zip' -not -path './.git/*' | head -n 1 || true)"
-            if [ -n "$archive" ]; then
-              echo "Extraindo projeto de: $archive"
-              mkdir -p _projeto_extraido
-              unzip -oq "$archive" -d _projeto_extraido
+
+          if ! find . -type f -name Makefile -not -path './.git/*' -print -quit | grep -q .; then
+            archive="$(find . -maxdepth 4 -type f -iname '*.zip' -not -path './.git/*' -print -quit || true)"
+            if [ -z "$archive" ]; then
+              echo 'ERRO: não encontrei Makefile nem arquivo ZIP do projeto.'
+              find . -maxdepth 4 -type f -not -path './.git/*' | sort | head -200
+              exit 1
             fi
+            echo "Extraindo projeto de: $archive"
+            mkdir -p _projeto_extraido
+            unzip -oq "$archive" -d _projeto_extraido
           fi
 
-          makefile="$(find . -type f -name Makefile -not -path './.git/*' -not -path './_projeto_extraido/*' | head -n 1 || true)"
+          makefile="$(find . -type f -name Makefile -not -path './.git/*' -not -path './_projeto_extraido/*' -print -quit || true)"
           if [ -z "$makefile" ]; then
-            makefile="$(find ./_projeto_extraido -type f -name Makefile 2>/dev/null | head -n 1 || true)"
+            makefile="$(find ./_projeto_extraido -type f -name Makefile -print -quit || true)"
           fi
           if [ -z "$makefile" ]; then
-            echo 'ERRO: não encontrei Makefile. Extraia o ZIP do projeto ou envie Makefile e src/main.c ao repositório.'
-            echo 'Arquivos encontrados:'
-            find . -maxdepth 4 -type f -not -path './.git/*' | sort | head -200
+            echo 'ERRO: Makefile não encontrado após procurar e extrair o projeto.'
+            find . -maxdepth 5 -type f -not -path './.git/*' | sort | head -200
             exit 1
           fi
 
           project_dir="$(dirname "$makefile")"
-          if [ ! -f "$project_dir/src/main.c" ]; then
-            echo "ERRO: encontrei $makefile, mas não encontrei src/main.c em $project_dir/src/"
-            find "$project_dir" -maxdepth 3 -type f | sort
-            exit 1
-          fi
           project_dir="${project_dir#./}"
           [ "$project_dir" = "." ] && project_dir=""
           echo "PROJECT_DIR=$project_dir" >> "$GITHUB_ENV"
           echo "Projeto localizado em: ${project_dir:-raiz do repositório}"
+          echo 'Arquivos principais encontrados:'
+          find "${project_dir:-.}" -maxdepth 3 -type f \( -name '*.c' -o -name '*.cpp' -o -name '*.h' -o -name '*.hpp' -o -name Makefile \) | sort | head -100
 
       - name: Preparar PS2SDK e compilar
         shell: bash
         run: |
           set -euo pipefail
           docker run --rm \
-            -v "$PWD:/workspace" \
+            -v "$GITHUB_WORKSPACE:/workspace" \
             -w "/workspace/${PROJECT_DIR}" \
             ghcr.io/ps2dev/ps2dev:latest \
             sh -lc '
@@ -64,21 +63,30 @@ jobs:
               export PS2SDK="${PS2SDK:-$PS2DEV/ps2sdk}"
               export GSKIT="${GSKIT:-$PS2DEV/gsKit}"
               export PATH="$PS2DEV/bin:$PS2DEV/ee/bin:$PS2DEV/iop/bin:$PS2DEV/dvp/bin:$PS2SDK/bin:$PATH"
+
               echo "PS2DEV=$PS2DEV"
               echo "PS2SDK=$PS2SDK"
               command -v make
               command -v mips64r5900el-ps2-elf-gcc
               test -f Makefile
-              test -f src/main.c
-              make clean
+
+              make clean || true
               make
-              test -s fazendinha_ps2.elf
+
+              elf="$(find . -type f -name "*.elf" -print -quit)"
+              if [ -z "$elf" ]; then
+                echo "ERRO: make terminou, mas nenhum arquivo .elf foi gerado."
+                exit 1
+              fi
+              cp "$elf" /workspace/ps2_game.elf
+              test -s /workspace/ps2_game.elf
+              echo "ELF gerado: $elf"
             '
 
       - name: Publicar ELF
         uses: actions/upload-artifact@v4
         with:
-          name: fazendinha-ps2-elf
-          path: '${{ env.PROJECT_DIR }}/fazendinha_ps2.elf'
+          name: ps2-game-elf
+          path: ps2_game.elf
           if-no-files-found: error
           retention-days: 14
