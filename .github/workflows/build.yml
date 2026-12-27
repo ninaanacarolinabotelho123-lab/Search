@@ -1,55 +1,84 @@
-name: Construir Fazendinha PS2
+name: Compilar Fazendinha PS2
 
 on:
   workflow_dispatch:
   push:
     paths:
-      - '**.c'
-      - '**.h'
-      - 'Makefile'
-      - '.github/workflows/build.yml'
+      - '**'
 
 jobs:
   build:
-    name: Compilar ELF
+    name: Compilador ELF
     runs-on: ubuntu-latest
     steps:
       - name: Baixar código do projeto
         uses: actions/checkout@v4
 
-      - name: Verificar arquivos do projeto
+      - name: Localizar ou extrair projeto
+        id: projeto
+        shell: bash
         run: |
-          test -f Makefile || { echo 'ERRO: Makefile não encontrado na raiz do projeto.'; exit 1; }
-          test -f src/main.c || { echo 'ERRO: src/main.c não encontrado.'; exit 1; }
+          set -euo pipefail
+          if [ ! -f Makefile ]; then
+            archive="$(find . -maxdepth 3 -type f -iname '*.zip' -not -path './.git/*' | head -n 1 || true)"
+            if [ -n "$archive" ]; then
+              echo "Extraindo projeto de: $archive"
+              mkdir -p _projeto_extraido
+              unzip -oq "$archive" -d _projeto_extraido
+            fi
+          fi
+
+          makefile="$(find . -type f -name Makefile -not -path './.git/*' -not -path './_projeto_extraido/*' | head -n 1 || true)"
+          if [ -z "$makefile" ]; then
+            makefile="$(find ./_projeto_extraido -type f -name Makefile 2>/dev/null | head -n 1 || true)"
+          fi
+          if [ -z "$makefile" ]; then
+            echo 'ERRO: não encontrei Makefile. Extraia o ZIP do projeto ou envie Makefile e src/main.c ao repositório.'
+            echo 'Arquivos encontrados:'
+            find . -maxdepth 4 -type f -not -path './.git/*' | sort | head -200
+            exit 1
+          fi
+
+          project_dir="$(dirname "$makefile")"
+          if [ ! -f "$project_dir/src/main.c" ]; then
+            echo "ERRO: encontrei $makefile, mas não encontrei src/main.c em $project_dir/src/"
+            find "$project_dir" -maxdepth 3 -type f | sort
+            exit 1
+          fi
+          project_dir="${project_dir#./}"
+          [ "$project_dir" = "." ] && project_dir=""
+          echo "PROJECT_DIR=$project_dir" >> "$GITHUB_ENV"
+          echo "Projeto localizado em: ${project_dir:-raiz do repositório}"
 
       - name: Preparar PS2SDK e compilar
+        shell: bash
         run: |
+          set -euo pipefail
           docker run --rm \
-            -v "$PWD:/src" \
-            -w /src \
+            -v "$PWD:/workspace" \
+            -w "/workspace/${PROJECT_DIR}" \
             ghcr.io/ps2dev/ps2dev:latest \
             sh -lc '
               set -eu
-              apk add --no-cache build-base bash
-              export PS2DEV=/usr/local/ps2dev
-              export PS2SDK="$PS2DEV/ps2sdk"
-              export GSKIT="$PS2DEV/gsKit"
-              export PATH="$PATH:$PS2DEV/bin:$PS2DEV/ee/bin:$PS2DEV/iop/bin:$PS2DEV/dvp/bin:$PS2SDK/bin"
+              export PS2DEV="${PS2DEV:-/usr/local/ps2dev}"
+              export PS2SDK="${PS2SDK:-$PS2DEV/ps2sdk}"
+              export GSKIT="${GSKIT:-$PS2DEV/gsKit}"
+              export PATH="$PS2DEV/bin:$PS2DEV/ee/bin:$PS2DEV/iop/bin:$PS2DEV/dvp/bin:$PS2SDK/bin:$PATH"
               echo "PS2DEV=$PS2DEV"
               echo "PS2SDK=$PS2SDK"
-              test -d "$PS2SDK" || { echo "ERRO: PS2SDK não encontrado em $PS2SDK"; exit 1; }
               command -v make
               command -v mips64r5900el-ps2-elf-gcc
+              test -f Makefile
+              test -f src/main.c
               make clean
               make
               test -s fazendinha_ps2.elf
-              file fazendinha_ps2.elf || true
             '
 
       - name: Publicar ELF
         uses: actions/upload-artifact@v4
         with:
           name: fazendinha-ps2-elf
-          path: fazendinha_ps2.elf
+          path: '${{ env.PROJECT_DIR }}/fazendinha_ps2.elf'
           if-no-files-found: error
           retention-days: 14
