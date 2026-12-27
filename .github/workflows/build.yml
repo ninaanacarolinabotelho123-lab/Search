@@ -1,120 +1,72 @@
-name: Compilador ELF para PS2
-
-on:
-  workflow_dispatch:
-  push:
-    paths:
-      - '**'
+# Compila o fazendinha_ps2.elf (Fazendinha PS2, primeira pessoa).
+name: build-fazendinha
+on: [push, workflow_dispatch]
 
 jobs:
-  build:
-    name: Compilador ELF
+  elf:
     runs-on: ubuntu-latest
+    env:
+      PS2DEV: ${{ github.workspace }}/../ps2dev
+      PS2SDK: ${{ github.workspace }}/../ps2dev/ps2sdk
+      GSKIT: ${{ github.workspace }}/../ps2dev/gsKit
     steps:
-      - name: Baixar código do projeto
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Localizar ou extrair projeto
-        shell: bash
+      - name: Achar o projeto
         run: |
-          set -euo pipefail
-          makefile="$(find . -type f -name Makefile -not -path './.git/*' -print -quit || true)"
-          if [ -z "$makefile" ]; then
-            archive="$(find . -maxdepth 5 -type f -iname '*.zip' -not -path './.git/*' -print -quit || true)"
-            if [ -z "$archive" ]; then
-              echo 'ERRO: não encontrei Makefile nem ZIP do projeto.'
-              find . -maxdepth 5 -type f -not -path './.git/*' | sort | head -200
-              exit 1
-            fi
-            echo "Extraindo: $archive"
-            mkdir -p _projeto_extraido
-            unzip -oq "$archive" -d _projeto_extraido
-            makefile="$(find _projeto_extraido -type f -name Makefile -print -quit || true)"
+          achar() { grep -rl --include=Makefile 'fazendinha_ps2.elf' . | head -n1; }
+          F=$(achar || true)
+          if [ -z "$F" ]; then
+            find . -name '*.zip' -not -path './.git/*' | while read -r z; do
+              if unzip -l "$z" | grep -q 'Fazendinha.*src/main.c'; then
+                unzip -q -o "$z" -d _projeto
+              fi
+            done
+            F=$(achar || true)
           fi
-          if [ -z "$makefile" ]; then
-            echo 'ERRO: Makefile não encontrado depois da extração.'
-            find . -maxdepth 6 -type f -not -path './.git/*' | sort | head -200
+          if [ -z "$F" ]; then
+            echo "::error::Projeto não encontrado. Envie o zip da Fazendinha ao repositório."
+            find . -maxdepth 3 -not -path './.git*'
             exit 1
           fi
-          project_dir="$(dirname "$makefile")"
-          project_dir="${project_dir#./}"
-          [ "$project_dir" = '.' ] && project_dir=''
-          echo "PROJECT_DIR=$project_dir" >> "$GITHUB_ENV"
-          echo "Projeto: ${project_dir:-raiz}"
-          find "${project_dir:-.}" -maxdepth 4 -type f \( -name '*.c' -o -name '*.cpp' -o -name '*.h' -o -name '*.hpp' -o -name Makefile \) | sort | head -120
+          echo "SRC=$(cd "$(dirname "$F")" && pwd)" >> "$GITHUB_ENV"
 
-      - name: Preparar PS2SDK, gsKit e compilar
-        shell: bash
+      - name: Toolchain PS2DEV
         run: |
-          set -euo pipefail
-          docker pull ghcr.io/ps2dev/ps2dev:latest
-          docker run --rm \
-            -v "$GITHUB_WORKSPACE:/workspace" \
-            -w "/workspace/${PROJECT_DIR}" \
-            --entrypoint /bin/sh \
-            ghcr.io/ps2dev/ps2dev:latest \
-            -c '
-              set -eu
-              export PS2DEV="${PS2DEV:-/usr/local/ps2dev}"
-              export PS2SDK="${PS2SDK:-$PS2DEV/ps2sdk}"
-              export GSKIT="${GSKIT:-$PS2DEV/gsKit}"
-              export PATH="$PS2DEV/bin:$PS2DEV/ee/bin:$PS2DEV/iop/bin:$PS2DEV/dvp/bin:$PS2SDK/bin:$PATH"
+          sudo apt-get update
+          sudo apt-get install -y libgmp-dev libmpfr-dev libmpc-dev
+          curl -fsSL https://github.com/ps2dev/ps2dev/releases/download/latest/ps2dev-ubuntu-latest.tar.gz | tar -xz -C ..
+          echo "$PS2DEV/ee/bin" >> "$GITHUB_PATH"
+          echo "$PS2DEV/bin" >> "$GITHUB_PATH"
+          echo "$PS2SDK/bin" >> "$GITHUB_PATH"
 
-              apk add --no-cache make git
+      - name: Corrigir o código
+        run: |
+          cd "$SRC"
+          python3 - <<'PY'
+          import re
+          def troca(arq, velho, novo):
+              s = open(arq, encoding='utf-8', errors='surrogateescape').read().replace('\r\n', '\n')
+              if novo in s: return
+              if velho not in s: raise SystemExit(f'Trecho não encontrado em {arq}: {velho}')
+              open(arq, 'w', encoding='utf-8', errors='surrogateescape').write(s.replace(velho, novo, 1))
+          troca('Makefile', 'all: $(EE_BIN)', 'EE_INCS += -I$(GSKIT)/include\nEE_LDFLAGS += -L$(GSKIT)/lib\n\nall: $(EE_BIN)')
+          c = 'src/main.c'
+          troca(c, '#include <sifrpc.h>', '#include <sifrpc.h>\n#include <loadfile.h>')
+          troca(c, 'static GSGLOBAL *gs;', 'static GSGLOBAL *gs;\nstatic GSFONTM *fonte;')
+          troca(c, 'gsKit_font_print(gs,x,y,c,s);', 'gsKit_fontm_print_scaled(gs,fonte,x,y,2,0.55f,c|((u64)0x80<<24),s);')
+          troca(c, 'dmaKit_init(DMA_CHANNEL_GIF,DMA_CHANNEL_FROMSPR,0,0);',
+                'dmaKit_init(D_CTRL_RELE_OFF,D_CTRL_MFD_OFF,D_CTRL_STS_UNSPEC,D_CTRL_STD_OFF,D_CTRL_RCYC_8,1<<DMA_CHANNEL_GIF);')
+          troca(c, 'gsKit_init_screen(gs);pad_init_all();',
+                'gsKit_init_screen(gs);\n    fonte=gsKit_init_fontm();gsKit_fontm_upload(gs,fonte);\n'
+                '    SifLoadModule("rom0:SIO2MAN",0,NULL);SifLoadModule("rom0:PADMAN",0,NULL);\n    pad_init_all();')
+          PY
 
-              echo "PS2DEV=$PS2DEV"
-              echo "PS2SDK=$PS2SDK"
-              command -v make
-              command -v mips64r5900el-ps2-elf-gcc
+      - name: Compilar o ELF
+        run: make -C "$SRC"
 
-              # A imagem pode conter o gsKit sem adicionar seus headers ao include path.
-              # Se não estiver instalado, compila e instala a versão oficial.
-              if ! find "$PS2DEV" -type f -name gsKit.h -print -quit 2>/dev/null | grep -q .; then
-                echo "gsKit.h não encontrado; instalando gsKit oficial..."
-                rm -rf /tmp/gsKit
-                git clone --depth 1 https://github.com/ps2dev/gsKit.git /tmp/gsKit
-                make -C /tmp/gsKit
-                make -C /tmp/gsKit install
-              fi
-
-              GSKIT_HEADER="$(find "$PS2DEV" /tmp/gsKit -type f -name gsKit.h -print -quit 2>/dev/null || true)"
-              if [ -z "$GSKIT_HEADER" ]; then
-                echo "ERRO: gsKit.h ainda não foi encontrado após a instalação."
-                exit 1
-              fi
-              GSKIT_INCLUDE="$(dirname "$GSKIT_HEADER")"
-              DMAKIT_HEADER="$(find "$PS2DEV" /tmp/gsKit -type f -name dmaKit.h -print -quit 2>/dev/null || true)"
-              DMAKIT_INCLUDE=""
-              if [ -n "$DMAKIT_HEADER" ]; then DMAKIT_INCLUDE="$(dirname "$DMAKIT_HEADER")"; fi
-              echo "Header gsKit: $GSKIT_HEADER"
-              echo "Header dmaKit: ${DMAKIT_HEADER:-não localizado separadamente}"
-
-              # GCC consulta CPATH/LIBRARY_PATH automaticamente, sem precisar alterar o Makefile do projeto.
-              export CPATH="$GSKIT_INCLUDE:$DMAKIT_INCLUDE:$PS2SDK/ee/include:$PS2SDK/common/include:$PS2SDK/ports/include:${CPATH:-}"
-              export LIBRARY_PATH="$PS2DEV/gsKit/lib:$PS2DEV/gsKit/ee/lib:$PS2SDK/ports/lib:${LIBRARY_PATH:-}"
-
-              if ! find "$PS2DEV" /tmp/gsKit -type f \( -name libgskit.a -o -name libgskit.so \) -print -quit 2>/dev/null | grep -q .; then
-                echo "ERRO: biblioteca libgskit não encontrada após instalar gsKit."
-                exit 1
-              fi
-
-              make clean || true
-              make
-
-              elf="$(find . -type f -name "*.elf" -print -quit)"
-              if [ -z "$elf" ]; then
-                echo "ERRO: make terminou, mas nenhum .elf foi gerado."
-                exit 1
-              fi
-              cp "$elf" /workspace/ps2_game.elf
-              test -s /workspace/ps2_game.elf
-              echo "ELF gerado: $elf"
-            '
-
-      - name: Publicar ELF
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: ps2-game-elf
-          path: ps2_game.elf
+          name: fazendinha-ps2
+          path: ${{ env.SRC }}/fazendinha_ps2.elf
           if-no-files-found: error
-          retention-days: 14
