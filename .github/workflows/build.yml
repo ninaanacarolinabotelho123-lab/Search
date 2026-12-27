@@ -32,7 +32,7 @@ jobs:
             makefile="$(find _projeto_extraido -type f -name Makefile -print -quit || true)"
           fi
           if [ -z "$makefile" ]; then
-            echo 'ERRO: ZIP extraído, mas Makefile não encontrado.'
+            echo 'ERRO: Makefile não encontrado depois da extração.'
             find . -maxdepth 6 -type f -not -path './.git/*' | sort | head -200
             exit 1
           fi
@@ -41,9 +41,9 @@ jobs:
           [ "$project_dir" = '.' ] && project_dir=''
           echo "PROJECT_DIR=$project_dir" >> "$GITHUB_ENV"
           echo "Projeto: ${project_dir:-raiz}"
-          find "${project_dir:-.}" -maxdepth 3 -type f \( -name '*.c' -o -name '*.cpp' -o -name '*.h' -o -name '*.hpp' -o -name Makefile \) | sort | head -100
+          find "${project_dir:-.}" -maxdepth 4 -type f \( -name '*.c' -o -name '*.cpp' -o -name '*.h' -o -name '*.hpp' -o -name Makefile \) | sort | head -120
 
-      - name: Preparar PS2SDK e compilar
+      - name: Preparar PS2SDK, gsKit e compilar
         shell: bash
         run: |
           set -euo pipefail
@@ -60,24 +60,42 @@ jobs:
               export GSKIT="${GSKIT:-$PS2DEV/gsKit}"
               export PATH="$PS2DEV/bin:$PS2DEV/ee/bin:$PS2DEV/iop/bin:$PS2DEV/dvp/bin:$PS2SDK/bin:$PATH"
 
-              # A imagem oficial usa Alpine na camada final e não inclui GNU make.
-              # Instala make dentro do container antes de executar o Makefile.
-              apk add --no-cache make
+              apk add --no-cache make git
 
               echo "PS2DEV=$PS2DEV"
               echo "PS2SDK=$PS2SDK"
               command -v make
-              test -f Makefile
+              command -v mips64r5900el-ps2-elf-gcc
 
-              # Os pacotes PS2Dev podem expor o compilador como ee-gcc.
-              # Não falhar nesta verificação por nome alternativo: o Makefile
-              # e o próprio make confirmarão se o toolchain necessário existe.
-              if command -v ee-gcc >/dev/null 2>&1; then
-                ee-gcc --version | head -1 || true
-              elif command -v mips64r5900el-ps2-elf-gcc >/dev/null 2>&1; then
-                mips64r5900el-ps2-elf-gcc --version | head -1 || true
-              else
-                echo "Aviso: nome do compilador não reconhecido no PATH; seguindo para o Makefile."
+              # A imagem pode conter o gsKit sem adicionar seus headers ao include path.
+              # Se não estiver instalado, compila e instala a versão oficial.
+              if ! find "$PS2DEV" -type f -name gsKit.h -print -quit 2>/dev/null | grep -q .; then
+                echo "gsKit.h não encontrado; instalando gsKit oficial..."
+                rm -rf /tmp/gsKit
+                git clone --depth 1 https://github.com/ps2dev/gsKit.git /tmp/gsKit
+                make -C /tmp/gsKit
+                make -C /tmp/gsKit install
+              fi
+
+              GSKIT_HEADER="$(find "$PS2DEV" /tmp/gsKit -type f -name gsKit.h -print -quit 2>/dev/null || true)"
+              if [ -z "$GSKIT_HEADER" ]; then
+                echo "ERRO: gsKit.h ainda não foi encontrado após a instalação."
+                exit 1
+              fi
+              GSKIT_INCLUDE="$(dirname "$GSKIT_HEADER")"
+              DMAKIT_HEADER="$(find "$PS2DEV" /tmp/gsKit -type f -name dmaKit.h -print -quit 2>/dev/null || true)"
+              DMAKIT_INCLUDE=""
+              if [ -n "$DMAKIT_HEADER" ]; then DMAKIT_INCLUDE="$(dirname "$DMAKIT_HEADER")"; fi
+              echo "Header gsKit: $GSKIT_HEADER"
+              echo "Header dmaKit: ${DMAKIT_HEADER:-não localizado separadamente}"
+
+              # GCC consulta CPATH/LIBRARY_PATH automaticamente, sem precisar alterar o Makefile do projeto.
+              export CPATH="$GSKIT_INCLUDE:$DMAKIT_INCLUDE:$PS2SDK/ee/include:$PS2SDK/common/include:$PS2SDK/ports/include:${CPATH:-}"
+              export LIBRARY_PATH="$PS2DEV/gsKit/lib:$PS2DEV/gsKit/ee/lib:$PS2SDK/ports/lib:${LIBRARY_PATH:-}"
+
+              if ! find "$PS2DEV" /tmp/gsKit -type f \( -name libgskit.a -o -name libgskit.so \) -print -quit 2>/dev/null | grep -q .; then
+                echo "ERRO: biblioteca libgskit não encontrada após instalar gsKit."
+                exit 1
               fi
 
               make clean || true
