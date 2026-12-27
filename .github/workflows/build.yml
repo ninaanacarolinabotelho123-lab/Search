@@ -18,46 +18,42 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-
-          if ! find . -type f -name Makefile -not -path './.git/*' -print -quit | grep -q .; then
-            archive="$(find . -maxdepth 4 -type f -iname '*.zip' -not -path './.git/*' -print -quit || true)"
+          makefile="$(find . -type f -name Makefile -not -path './.git/*' -print -quit || true)"
+          if [ -z "$makefile" ]; then
+            archive="$(find . -maxdepth 5 -type f -iname '*.zip' -not -path './.git/*' -print -quit || true)"
             if [ -z "$archive" ]; then
-              echo 'ERRO: não encontrei Makefile nem arquivo ZIP do projeto.'
-              find . -maxdepth 4 -type f -not -path './.git/*' | sort | head -200
+              echo 'ERRO: não encontrei Makefile nem ZIP do projeto.'
+              find . -maxdepth 5 -type f -not -path './.git/*' | sort | head -200
               exit 1
             fi
-            echo "Extraindo projeto de: $archive"
+            echo "Extraindo: $archive"
             mkdir -p _projeto_extraido
             unzip -oq "$archive" -d _projeto_extraido
-          fi
-
-          makefile="$(find . -type f -name Makefile -not -path './.git/*' -not -path './_projeto_extraido/*' -print -quit || true)"
-          if [ -z "$makefile" ]; then
-            makefile="$(find ./_projeto_extraido -type f -name Makefile -print -quit || true)"
+            makefile="$(find _projeto_extraido -type f -name Makefile -print -quit || true)"
           fi
           if [ -z "$makefile" ]; then
-            echo 'ERRO: Makefile não encontrado após procurar e extrair o projeto.'
-            find . -maxdepth 5 -type f -not -path './.git/*' | sort | head -200
+            echo 'ERRO: ZIP extraído, mas Makefile não encontrado.'
+            find . -maxdepth 6 -type f -not -path './.git/*' | sort | head -200
             exit 1
           fi
-
           project_dir="$(dirname "$makefile")"
           project_dir="${project_dir#./}"
-          [ "$project_dir" = "." ] && project_dir=""
+          [ "$project_dir" = '.' ] && project_dir=''
           echo "PROJECT_DIR=$project_dir" >> "$GITHUB_ENV"
-          echo "Projeto localizado em: ${project_dir:-raiz do repositório}"
-          echo 'Arquivos principais encontrados:'
+          echo "Projeto: ${project_dir:-raiz}"
           find "${project_dir:-.}" -maxdepth 3 -type f \( -name '*.c' -o -name '*.cpp' -o -name '*.h' -o -name '*.hpp' -o -name Makefile \) | sort | head -100
 
       - name: Preparar PS2SDK e compilar
         shell: bash
         run: |
           set -euo pipefail
+          docker pull ghcr.io/ps2dev/ps2dev:latest
           docker run --rm \
             -v "$GITHUB_WORKSPACE:/workspace" \
             -w "/workspace/${PROJECT_DIR}" \
+            --entrypoint /bin/sh \
             ghcr.io/ps2dev/ps2dev:latest \
-            sh -lc '
+            -c '
               set -eu
               export PS2DEV="${PS2DEV:-/usr/local/ps2dev}"
               export PS2SDK="${PS2SDK:-$PS2DEV/ps2sdk}"
@@ -67,15 +63,25 @@ jobs:
               echo "PS2DEV=$PS2DEV"
               echo "PS2SDK=$PS2SDK"
               command -v make
-              command -v mips64r5900el-ps2-elf-gcc
               test -f Makefile
+
+              # Os pacotes PS2Dev podem expor o compilador como ee-gcc.
+              # Não falhar nesta verificação por nome alternativo: o Makefile
+              # e o próprio make confirmarão se o toolchain necessário existe.
+              if command -v ee-gcc >/dev/null 2>&1; then
+                ee-gcc --version | head -1 || true
+              elif command -v mips64r5900el-ps2-elf-gcc >/dev/null 2>&1; then
+                mips64r5900el-ps2-elf-gcc --version | head -1 || true
+              else
+                echo "Aviso: nome do compilador não reconhecido no PATH; seguindo para o Makefile."
+              fi
 
               make clean || true
               make
 
               elf="$(find . -type f -name "*.elf" -print -quit)"
               if [ -z "$elf" ]; then
-                echo "ERRO: make terminou, mas nenhum arquivo .elf foi gerado."
+                echo "ERRO: make terminou, mas nenhum .elf foi gerado."
                 exit 1
               fi
               cp "$elf" /workspace/ps2_game.elf
