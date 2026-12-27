@@ -60,6 +60,10 @@ jobs:
               export GSKIT="${GSKIT:-$PS2DEV/gsKit}"
               export PATH="$PS2DEV/bin:$PS2DEV/ee/bin:$PS2DEV/iop/bin:$PS2DEV/dvp/bin:$PS2SDK/bin:$PATH"
 
+              # A imagem oficial usa Alpine na camada final e não inclui GNU make.
+              # Instala make dentro do container antes de executar o Makefile.
+              apk add --no-cache make
+
               echo "PS2DEV=$PS2DEV"
               echo "PS2SDK=$PS2SDK"
               command -v make
