@@ -1,4 +1,4 @@
-name: Build Ludo PS2
+name: OldGenCraft PS2 com Xbox 360
 
 on:
   push:
@@ -10,24 +10,27 @@ jobs:
     container: ps2dev/ps2dev:latest
     steps:
       - name: Instalar ferramentas
-        run: apk add --no-cache make unzip
+        run: apk add --no-cache git zip unzip make
 
-      - name: Baixar repositorio
+      - name: Baixar seu repositorio
         uses: actions/checkout@v4
 
-      - name: Extrair zip
-        run: unzip -o ludo_ps2_online.zip -d ludo
+      - name: Baixar o OldGenCraft 2.0.0
+        run: git clone --depth 1 --branch v2.0.0 https://github.com/Pencea-Flavius/OldGenCraft jogo
 
-      - name: Corrigir includes de rede
+      - name: Extrair as mudancas
+        run: unzip -o oldgencraft_x360.zip -d jogo
+
+      - name: Compilar e empacotar
         run: |
-          cd ludo
-          sed -i -E 's/^#include <(netman|ps2ip)\.h>.*/extern "C" {\n#include <\1.h>\n}/' main.cpp rede.h
-
-      - name: Compilar
-        run: make -C ludo
+          cd jogo
+          git config --global --add safe.directory "$PWD"
+          packaging/build.sh ps2
+          packaging/package.sh latest ps2
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ludo-ps2
-          path: ludo/ludo.elf
+          name: oldgencraft-ps2
+          path: jogo/dist/*.zip
+          compression-level: 0
           if-no-files-found: error
