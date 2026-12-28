@@ -1,72 +1,33 @@
-# Compila o fazendinha_ps2.elf (Fazendinha PS2, primeira pessoa).
-name: build-fazendinha
-on: [push, workflow_dispatch]
+name: Build Ludo PS2
+
+on:
+  push:
+  workflow_dispatch:
 
 jobs:
-  elf:
+  build:
     runs-on: ubuntu-latest
-    env:
-      PS2DEV: ${{ github.workspace }}/../ps2dev
-      PS2SDK: ${{ github.workspace }}/../ps2dev/ps2sdk
-      GSKIT: ${{ github.workspace }}/../ps2dev/gsKit
+    container: ps2dev/ps2dev:latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Instalar ferramentas
+        run: apk add --no-cache make unzip
 
-      - name: Achar o projeto
+      - name: Baixar repositorio
+        uses: actions/checkout@v4
+
+      - name: Extrair zip
+        run: unzip -o ludo_ps2_online.zip -d ludo
+
+      - name: Corrigir includes de rede
         run: |
-          achar() { grep -rl --include=Makefile 'fazendinha_ps2.elf' . | head -n1; }
-          F=$(achar || true)
-          if [ -z "$F" ]; then
-            find . -name '*.zip' -not -path './.git/*' | while read -r z; do
-              if unzip -l "$z" | grep -q 'Fazendinha.*src/main.c'; then
-                unzip -q -o "$z" -d _projeto
-              fi
-            done
-            F=$(achar || true)
-          fi
-          if [ -z "$F" ]; then
-            echo "::error::Projeto não encontrado. Envie o zip da Fazendinha ao repositório."
-            find . -maxdepth 3 -not -path './.git*'
-            exit 1
-          fi
-          echo "SRC=$(cd "$(dirname "$F")" && pwd)" >> "$GITHUB_ENV"
+          cd ludo
+          sed -i -E 's/^#include <(netman|ps2ip)\.h>.*/extern "C" {\n#include <\1.h>\n}/' main.cpp rede.h
 
-      - name: Toolchain PS2DEV
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libgmp-dev libmpfr-dev libmpc-dev
-          curl -fsSL https://github.com/ps2dev/ps2dev/releases/download/latest/ps2dev-ubuntu-latest.tar.gz | tar -xz -C ..
-          echo "$PS2DEV/ee/bin" >> "$GITHUB_PATH"
-          echo "$PS2DEV/bin" >> "$GITHUB_PATH"
-          echo "$PS2SDK/bin" >> "$GITHUB_PATH"
-
-      - name: Corrigir o código
-        run: |
-          cd "$SRC"
-          python3 - <<'PY'
-          import re
-          def troca(arq, velho, novo):
-              s = open(arq, encoding='utf-8', errors='surrogateescape').read().replace('\r\n', '\n')
-              if novo in s: return
-              if velho not in s: raise SystemExit(f'Trecho não encontrado em {arq}: {velho}')
-              open(arq, 'w', encoding='utf-8', errors='surrogateescape').write(s.replace(velho, novo, 1))
-          troca('Makefile', 'all: $(EE_BIN)', 'EE_INCS += -I$(GSKIT)/include\nEE_LDFLAGS += -L$(GSKIT)/lib\n\nall: $(EE_BIN)')
-          c = 'src/main.c'
-          troca(c, '#include <sifrpc.h>', '#include <sifrpc.h>\n#include <loadfile.h>')
-          troca(c, 'static GSGLOBAL *gs;', 'static GSGLOBAL *gs;\nstatic GSFONTM *fonte;')
-          troca(c, 'gsKit_font_print(gs,x,y,c,s);', 'gsKit_fontm_print_scaled(gs,fonte,x,y,2,0.55f,c|((u64)0x80<<24),s);')
-          troca(c, 'dmaKit_init(DMA_CHANNEL_GIF,DMA_CHANNEL_FROMSPR,0,0);',
-                'dmaKit_init(D_CTRL_RELE_OFF,D_CTRL_MFD_OFF,D_CTRL_STS_UNSPEC,D_CTRL_STD_OFF,D_CTRL_RCYC_8,1<<DMA_CHANNEL_GIF);')
-          troca(c, 'gsKit_init_screen(gs);pad_init_all();',
-                'gsKit_init_screen(gs);\n    fonte=gsKit_init_fontm();gsKit_fontm_upload(gs,fonte);\n'
-                '    SifLoadModule("rom0:SIO2MAN",0,NULL);SifLoadModule("rom0:PADMAN",0,NULL);\n    pad_init_all();')
-          PY
-
-      - name: Compilar o ELF
-        run: make -C "$SRC"
+      - name: Compilar
+        run: make -C ludo
 
       - uses: actions/upload-artifact@v4
         with:
-          name: fazendinha-ps2
-          path: ${{ env.SRC }}/fazendinha_ps2.elf
+          name: ludo-ps2
+          path: ludo/ludo.elf
           if-no-files-found: error
