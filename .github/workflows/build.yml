@@ -1,4 +1,4 @@
-name: OldGenCraft PS2 com Xbox 360
+name: OldGenCraft PS2 (so o ELF)
 
 on:
   push:
@@ -10,27 +10,18 @@ jobs:
     container: ps2dev/ps2dev:latest
     steps:
       - name: Instalar ferramentas
-        run: apk add --no-cache git zip unzip make
+        run: apk add --no-cache make unzip
 
-      - name: Baixar seu repositorio
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Baixar o OldGenCraft 2.0.0
-        run: git clone --depth 1 --branch v2.0.0 https://github.com/Pencea-Flavius/OldGenCraft jogo
+      - name: Extrair o codigo
+        run: unzip -o oldgencraft_codigo.zip -d jogo
 
-      - name: Extrair as mudancas
-        run: unzip -o oldgencraft_x360.zip -d jogo
-
-      - name: Compilar e empacotar
-        run: |
-          cd jogo
-          git config --global --add safe.directory "$PWD"
-          packaging/build.sh ps2
-          packaging/package.sh latest ps2
+      - name: Compilar
+        run: make -C jogo -f Makefile.ps2 -j4
 
       - uses: actions/upload-artifact@v4
         with:
-          name: oldgencraft-ps2
-          path: jogo/dist/*.zip
-          compression-level: 0
+          name: mcps2-elf
+          path: jogo/build/ps2/mcps2.elf
           if-no-files-found: error
